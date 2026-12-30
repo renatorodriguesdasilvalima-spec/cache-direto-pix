@@ -20,8 +20,9 @@ def criar_pix():
     valor_total = float(dados.get("valor_total", 0))
     if valor_total <= 0:
         return jsonify({"erro": "valor_total inválido"}), 400
-
+    
     taxa_3 = round(valor_total * 0.03, 2)
+    # Aqui ligamos a chamada real do backend_pix.py
     return jsonify({
         "status": "pendente",
         "valor_total": valor_total,
@@ -29,6 +30,7 @@ def criar_pix():
         "mensagem": "Endpoint pronto para ligar ao Mercado Pago"
     })
 
+# Rota que o Mercado Pago vai chamar automaticamente quando o Pix for pago
 def validar_assinatura_mp(req):
     secret = os.environ.get("MP_WEBHOOK_SECRET", "").strip()
     if not secret:
@@ -67,6 +69,7 @@ def validar_assinatura_mp(req):
     ).hexdigest()
 
     return hmac.compare_digest(hash_calculado, v1)
+
 
 _PAGAMENTOS_PROCESSADOS = set()
 
@@ -122,6 +125,7 @@ def webhook_pix():
     chave_id = str(payment_id).strip()
     pagamento = consultar_pagamento_mp(chave_id)
     if not pagamento:
+        # 202/500 para o MP tentar novamente se a API falhar temporariamente
         return jsonify({"recebido": False, "erro": "falha ao consultar pagamento"}), 502
 
     status = pagamento.get("status")
@@ -144,7 +148,6 @@ def webhook_pix():
         print(f"Pagamento {chave_id} em estado {status}")
 
     return jsonify({"recebido": True, "payment_id": chave_id, "status": status}), 200
-
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     app.run(host="0.0.0.0", port=port)

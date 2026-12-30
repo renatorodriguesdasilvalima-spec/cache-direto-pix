@@ -26,7 +26,7 @@ def criar_pix():
     })
 
 # Rota que o Mercado Pago vai chamar automaticamente quando o Pix for pago
-@app.post("/webhook-pix")
+@app.route("/webhook_pix", methods=["GET", "POST"])
 def webhook_pix():
     payload = request.get_json(silent=True) or {}
     print("Webhook recebido:", payload)

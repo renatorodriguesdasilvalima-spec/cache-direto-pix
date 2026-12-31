@@ -140,7 +140,7 @@ def webhook_pix():
     _PAGAMENTOS_PROCESSADOS.add(chave_dedup)
     print(f"Pagamento {chave_id} | status={status} | valor={valor} | ref={ref_externa}")
 
-  if status == "approved":
+if status == "approved":
         # TODO: marcar reserva de 3% como confirmada no Firebase
         print(f"Reserva confirmada para pagamento {chave_id}")
         _registrar_status_reserva_pix(
@@ -150,8 +150,7 @@ def webhook_pix():
             paid_at=datetime.now(timezone.utc).isoformat(),
         )
     elif status in ("cancelled", "rejected", "refunded"):
-    print(f"Pagamento {chave_id} em estado {status}")
-
+        print(f"Pagamento {chave_id} em estado {status}")
     return jsonify({"recebido": True, "payment_id": chave_id, "status": status}), 200
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))

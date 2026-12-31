@@ -140,14 +140,115 @@ def webhook_pix():
     _PAGAMENTOS_PROCESSADOS.add(chave_dedup)
     print(f"Pagamento {chave_id} | status={status} | valor={valor} | ref={ref_externa}")
 
-    if status == "approved":
+  if status == "approved":
         # TODO: marcar reserva de 3% como confirmada no Firebase
         print(f"Reserva confirmada para pagamento {chave_id}")
+        _registrar_status_reserva_pix(
+            ref_externa,
+            "approved",
+            payment_id=chave_id,
+            paid_at=datetime.now(timezone.utc).isoformat(),
+        )
     elif status in ("cancelled", "rejected", "refunded"):
-        # TODO: liberar vaga / registar estorno de 100% conforme regra do Cachê Direto
-        print(f"Pagamento {chave_id} em estado {status}")
+    print(f"Pagamento {chave_id} em estado {status}")
 
     return jsonify({"recebido": True, "payment_id": chave_id, "status": status}), 200
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8080))
     app.run(host="0.0.0.0", port=port)
+import uuid
+from datetime import datetime, timezone
+
+_RESERVAS_PIX_MEM = {}
+MP_ACCESS_TOKEN = os.environ.get("MERCADO_PAGO_ACCESS_TOKEN", "")
+WEBHOOK_URL = os.environ.get(
+    "PIX_WEBHOOK_URL",
+    "https://cache-direto-pix.vercel.app/webhook_pix",
+)
+
+
+def _registrar_status_reserva_pix(reserva_id, status, payment_id=None, paid_at=None):
+    if not reserva_id:
+        return
+    atual = _RESERVAS_PIX_MEM.get(reserva_id, {"reserva_id": reserva_id})
+    atual["status"] = status
+    if payment_id is not None:
+        atual["payment_id"] = str(payment_id)
+    if paid_at is not None:
+        atual["paid_at"] = paid_at
+    atual["updated_at"] = datetime.now(timezone.utc).isoformat()
+    _RESERVAS_PIX_MEM[reserva_id] = atual
+
+
+@app.post("/criar_reserva_pix")
+def criar_reserva_pix():
+    data = request.get_json(silent=True) or {}
+    reserva_id = f"res_{uuid.uuid4().hex[:12]}"
+    valor_taxa = float(data.get("valor_taxa", 45.0))
+    alvo_nome = str(data.get("alvo_nome", "") or "")
+    dia_reserva = str(data.get("dia_reserva", "") or "")
+    email = str(data.get("pagador_email") or "comprador@cachedireto.app").strip()
+
+    doc = {
+        "reserva_id": reserva_id,
+        "payment_id": "",
+        "status": "pending",
+        "alvo_nome": alvo_nome,
+        "dia_reserva": dia_reserva,
+        "valor_taxa": valor_taxa,
+        "qr_code": "",
+        "ticket_url": "",
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "paid_at": None,
+    }
+
+    if MP_ACCESS_TOKEN:
+        payload = {
+            "transaction_amount": round(valor_taxa, 2),
+            "description": f"Reserva CacheDireto - {alvo_nome or 'Banda'} ({dia_reserva})",
+            "payment_method_id": "pix",
+            "external_reference": reserva_id,
+            "notification_url": WEBHOOK_URL,
+            "payer": {"email": email},
+        }
+        req = urllib.request.Request(
+            "https://api.mercadopago.com/v1/payments",
+            data=json.dumps(payload).encode("utf-8"),
+            headers={
+                "Authorization": f"Bearer {MP_ACCESS_TOKEN}",
+                "Content-Type": "application/json",
+                "X-Idempotency-Key": reserva_id,
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                mp = json.loads(resp.read().decode("utf-8"))
+            tx = (mp.get("point_of_interaction") or {}).get("transaction_data") or {}
+            doc["payment_id"] = str(mp.get("id", ""))
+            doc["status"] = mp.get("status", "pending")
+            doc["qr_code"] = tx.get("qr_code", "")
+            doc["ticket_url"] = tx.get("ticket_url", "")
+        except urllib.error.HTTPError as exc:
+            detalhe = exc.read().decode("utf-8", errors="replace")
+            return jsonify({"ok": False, "erro": "mp_error", "detalhe": detalhe}), 502
+        except Exception as exc:
+            return jsonify({"ok": False, "erro": "mp_network", "detalhe": str(exc)}), 502
+
+    _RESERVAS_PIX_MEM[reserva_id] = doc
+    return jsonify({"ok": True, **doc}), 201
+
+
+@app.get("/status_reserva/<reserva_id>")
+def status_reserva(reserva_id):
+    doc = _RESERVAS_PIX_MEM.get(reserva_id)
+    if not doc:
+        return jsonify({"ok": False, "status": "not_found"}), 404
+    return jsonify({
+        "ok": True,
+        "reserva_id": reserva_id,
+        "status": doc.get("status", "pending"),
+        "paid_at": doc.get("paid_at"),
+        "dia_reserva": doc.get("dia_reserva", ""),
+        "alvo_nome": doc.get("alvo_nome", ""),
+    }), 200

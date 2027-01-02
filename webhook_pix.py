@@ -1,3 +1,4 @@
+from pix_store_helper import registar_aprovacao_pix
 import hashlib
 import hmac
 import json
@@ -82,10 +83,12 @@ def processar_webhook_mp(headers: dict, body: dict) -> dict:
     reg["status_mp"] = status_mp
 
     if status_mp == "approved":
-        reg["status"] = "approved"
+if reserva_id:
+            reg = registar_aprovacao_pix(None, reserva_id, data_id, reservas)
+        else:
+            reg["status"] = "approved"
     elif status_mp in ("refunded", "cancelled"):
         reg["status"] = "refunded"
-
     if reserva_id:
         reservas[reserva_id] = reg
         _salvar_reservas(reservas)
